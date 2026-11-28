@@ -5313,15 +5313,350 @@ extern "C" void editor_ui_show_fatal(const char *msg)
  *
  * E-paper keeps its last image without power, so the device can leave a
  * message on the glass while it is off. The text comes from
- * components/notification (edit notification_text.c); this function
- * renders it in the largest font of the firmware that fits the panel and
- * refreshes the whole screen once, so the message is clean and complete
- * before the board puts the panel to sleep. */
+ *
+ *     /sdcard/sleep_notice.cfg
+ *
+ * (plain UTF-8, optional) or, when there is no usable file, from
+ * components/notification (edit notification_text.c). The file has two
+ * parameter blocks:
+ *
+ *     [font]
+ *     size = auto          ; or a slot number, see SLEEP_FONTS below
+ *
+ *     [text]
+ *     <the notice, one file line per screen line>
+ *
+ * A file without any block header is read as plain text (the format the
+ * file had before the blocks). The file is read on every sleep, so it
+ * can be changed on the card without reflashing. The firmware renders
+ * the text in the requested (or the largest fitting) font and refreshes
+ * the whole screen once, so the message is clean and complete before
+ * the board puts the panel to sleep. */
+#define SLEEP_NOTICE_PATH   "/sdcard/sleep_notice.cfg"
+#define SLEEP_NOTICE_MAX    2048    /* bytes; bigger files are ignored */
+#define SLEEP_NOTICE_MARGIN 12      /* px around the text */
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+/* The screen built by the last call. Replaced on every call (the new
+ * one is loaded before the old one is deleted, so the active screen is
+ * never the one deleted). */
+static lv_obj_t *s_scr_sleep_notice = NULL;
+
+/* Well-formed UTF-8? The fonts and LVGL expect UTF-8, so a file saved in
+ * CP1251 would show Latin-1 noise instead of the letters. */
+static bool utf8_is_valid(const char *s, size_t len)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = p[i];
+        int extra;
+        if (c < 0x80)                    extra = 0;
+        else if (c >= 0xC2 && c <= 0xDF) extra = 1;
+        else if (c >= 0xE0 && c <= 0xEF) extra = 2;
+        else if (c >= 0xF0 && c <= 0xF4) extra = 3;
+        else return false;
+        if (i + (size_t)extra >= len) return false;
+        for (int k = 1; k <= extra; k++) {
+            if ((p[i + k] & 0xC0) != 0x80) return false;
+        }
+        i += (size_t)extra + 1;
+    }
+    return true;
+}
+
+/* The notice read from the card: the text (malloc'ed, NUL-terminated,
+ * "" = notice off) and the requested font slot (0 = auto). */
+typedef struct {
+    char *text;
+    int   font_slot;
+} sleep_notice_t;
+
+/* Trim spaces and tabs around s[0..*len). */
+static void span_trim(const char **s, size_t *len)
+{
+    while (*len && (**s == ' ' || **s == '\t')) { (*s)++; (*len)--; }
+    while (*len && ((*s)[*len - 1] == ' ' || (*s)[*len - 1] == '\t')) (*len)--;
+}
+
+/* Case-insensitive compare of an ASCII span with a lowercase literal. */
+static bool span_ieq(const char *s, size_t len, const char *lit)
+{
+    size_t i = 0;
+    for (; i < len && lit[i]; i++) {
+        char a = s[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (a != lit[i]) return false;
+    }
+    return i == len && lit[i] == '\0';
+}
+
+/* Split the cleaned file text into the [font] settings and the [text]
+ * body. No block header at all means the old plain-text format: the
+ * whole file is the notice. Returns false when out of memory. */
+static bool sleep_notice_parse(const char *buf, size_t len, sleep_notice_t *out)
+{
+    out->text = NULL;
+    out->font_slot = 0;
+
+    bool has_header = false;
+    for (size_t i = 0; i < len; ) {
+        size_t e = i;
+        while (e < len && buf[e] != '\n') e++;
+        const char *l = buf + i;
+        size_t ll = e - i;
+        span_trim(&l, &ll);
+        if (ll >= 2 && l[0] == '[' && l[ll - 1] == ']') has_header = true;
+        i = e + 1;
+    }
+
+    char *text = (char *)malloc(len + 2);
+    if (!text) return false;
+    size_t n = 0;
+    bool saw_text = false;
+
+    if (!has_header) {
+        memcpy(text, buf, len);
+        n = len;
+    } else {
+        enum { SEC_NONE, SEC_FONT, SEC_TEXT } sec = SEC_NONE;
+        for (size_t i = 0; i < len; ) {
+            size_t e = i;
+            while (e < len && buf[e] != '\n') e++;
+            const char *l = buf + i;
+            size_t ll = e - i;
+            i = e + 1;
+
+            const char *t = l;
+            size_t tl = ll;
+            span_trim(&t, &tl);
+
+            if (tl >= 2 && t[0] == '[' && t[tl - 1] == ']') {
+                const char *name = t + 1;
+                size_t nl = tl - 2;
+                span_trim(&name, &nl);
+                sec = span_ieq(name, nl, "text") ? SEC_TEXT
+                    : span_ieq(name, nl, "font") ? SEC_FONT
+                                                  : SEC_NONE;
+                if (sec == SEC_TEXT) saw_text = true;
+                continue;
+            }
+            if (sec == SEC_TEXT) {
+                memcpy(text + n, l, ll);
+                n += ll;
+                text[n++] = '\n';
+            } else if (sec == SEC_FONT && tl && t[0] != '#' && t[0] != ';') {
+                const char *eq = (const char *)memchr(t, '=', tl);
+                if (!eq) continue;
+                const char *key = t;
+                size_t kl = (size_t)(eq - t);
+                span_trim(&key, &kl);
+                const char *val = eq + 1;
+                size_t vl = (size_t)((t + tl) - (eq + 1));
+                span_trim(&val, &vl);
+                if (!span_ieq(key, kl, "size")) continue;
+                if (span_ieq(val, vl, "auto")) {
+                    out->font_slot = 0;
+                } else {
+                    int v = 0;
+                    bool ok = vl > 0;
+                    for (size_t k = 0; k < vl; k++) {
+                        if (val[k] < '0' || val[k] > '9' || v > 200) {
+                            ok = false;
+                            break;
+                        }
+                        v = v * 10 + (val[k] - '0');
+                    }
+                    out->font_slot = ok ? v : 0;
+                }
+            }
+        }
+    }
+
+    while (n && text[n - 1] == '\n') n--;   /* no trailing blank line */
+    text[n] = '\0';
+
+    /* Blocks but no [text] block, or an empty plain file: broken, keep
+     * the default. Only an explicit empty [text] block means "off". */
+    if (has_header ? !saw_text : (n == 0)) {
+        ESP_LOGW(TAG, "Sleep notice: %s has no usable text, "
+                      "using the built-in text", SLEEP_NOTICE_PATH);
+        free(text);
+        return false;
+    }
+
+    out->text = text;
+    return true;
+}
+
+/* The notice from the card: fills *out and returns true, or returns
+ * false when there is no usable file (the compiled default is used). */
+static bool sleep_notice_from_file(sleep_notice_t *out)
+{
+    out->text = NULL;
+    out->font_slot = 0;
+    if (sd_handed_off_msg() || !sd_card_is_ready()) return false;
+
+    char *raw = NULL;
+    size_t len = 0;
+    if (sd_card_read_file(SLEEP_NOTICE_PATH, &raw, &len) != ESP_OK) return false;
+    if (len > SLEEP_NOTICE_MAX) {
+        ESP_LOGW(TAG, "Sleep notice: %s is larger than %d bytes, "
+                      "using the built-in text",
+                 SLEEP_NOTICE_PATH, SLEEP_NOTICE_MAX);
+        free(raw);
+        return false;
+    }
+
+    /* Copy without the UTF-8 BOM and without CRs (a CRLF text file). */
+    char *buf = (char *)malloc(len + 1);
+    if (!buf) { free(raw); return false; }
+    size_t n = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (i == 0 && len >= 3 &&
+            (unsigned char)raw[0] == 0xEF && (unsigned char)raw[1] == 0xBB &&
+            (unsigned char)raw[2] == 0xBF) {
+            i = 2;
+            continue;
+        }
+        if (raw[i] != '\r') buf[n++] = raw[i];
+    }
+    free(raw);
+    buf[n] = '\0';
+
+    bool ok = sleep_notice_parse(buf, n, out);
+    free(buf);
+    if (!ok) return false;
+
+    if (!utf8_is_valid(out->text, strlen(out->text))) {
+        ESP_LOGW(TAG, "Sleep notice: %s is not valid UTF-8, "
+                      "using the built-in text", SLEEP_NOTICE_PATH);
+        free(out->text);
+        out->text = NULL;
+        return false;
+    }
+    return true;
+}
+
+/* The font slots compiled into this build, biggest first. The number is
+ * the one in the font name (`lowres_22` -> 22); FONT_34 exists only on
+ * non-HIDPI builds, FONT_9 only on HIDPI ones. */
+typedef struct {
+    int slot;
+    const lv_font_t *font;
+} sleep_font_t;
+
+static const sleep_font_t SLEEP_FONTS[] = {
+#ifdef FONT_34
+    { 34, FONT_34 },
+#endif
+    { 30, FONT_30 },
+    { 26, FONT_26 },
+    { 22, FONT_22 },
+    { 18, FONT_18 },
+    { 16, FONT_16 },
+    { 14, FONT_14 },
+    { 11, FONT_11 },
+#ifdef FONT_9
+    {  9, FONT_9 },
+#endif
+};
+#define SLEEP_FONT_COUNT ((int)(sizeof(SLEEP_FONTS) / sizeof(SLEEP_FONTS[0])))
+
+static bool sleep_text_fits(const char *text, const lv_font_t *font,
+                            int max_w, int max_h)
+{
+    lv_point_t sz;
+    lv_text_get_size(&sz, text, font, 0, 0, max_w, LV_TEXT_FLAG_NONE);
+    return sz.y <= max_h && sz.x <= max_w;
+}
+
+/* The font for the notice. `want_slot` 0 = the largest that fits;
+ * otherwise the compiled slot nearest to it, or the largest that fits
+ * when the text is too big for the requested size. */
+static const sleep_font_t *sleep_notice_font(const char *text, int want_slot)
+{
+    const int max_w = SCR_W - 2 * SLEEP_NOTICE_MARGIN;
+    const int max_h = SCR_H - 2 * SLEEP_NOTICE_MARGIN;
+
+    const sleep_font_t *fits = NULL;
+    for (int i = 0; i < SLEEP_FONT_COUNT; i++) {
+        if (sleep_text_fits(text, SLEEP_FONTS[i].font, max_w, max_h)) {
+            fits = &SLEEP_FONTS[i];
+            break;
+        }
+    }
+
+    if (want_slot > 0) {
+        int best = 0;
+        for (int i = 1; i < SLEEP_FONT_COUNT; i++) {
+            int d1 = SLEEP_FONTS[i].slot - want_slot;
+            int d0 = SLEEP_FONTS[best].slot - want_slot;
+            if (d1 < 0) d1 = -d1;
+            if (d0 < 0) d0 = -d0;
+            if (d1 < d0) best = i;
+        }
+        const sleep_font_t *want = &SLEEP_FONTS[best];
+        if (want->slot != want_slot) {
+            ESP_LOGW(TAG, "Sleep notice: size %d is not compiled in, "
+                          "using %d", want_slot, want->slot);
+        }
+        if (sleep_text_fits(text, want->font, max_w, max_h)) return want;
+        ESP_LOGW(TAG, "Sleep notice: the text does not fit at size %d, "
+                      "using the largest that does", want->slot);
+        if (fits) return fits;
+    }
+    return fits ? fits : &SLEEP_FONTS[SLEEP_FONT_COUNT - 1];
+}
+
+/* A new screen showing `text` in `font`, ready to be loaded (the text is
+ * copied by lv_label_set_text(), so a temporary buffer may be freed
+ * afterwards). */
+static lv_obj_t *sleep_notice_screen(const char *text, const lv_font_t *font)
+{
+    lv_obj_t *scr = lv_obj_create(NULL);
+    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(scr, theme_bg(), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(scr, 0, 0);
+    lv_obj_set_style_border_width(scr, 0, 0);
+
+    lv_obj_t *lbl = lv_label_create(scr);
+    lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(lbl, SCR_W - 2 * SLEEP_NOTICE_MARGIN);
+    lv_obj_set_style_text_font(lbl, font, 0);
+    lv_obj_set_style_text_color(lbl, theme_fg(), 0);
+    lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(lbl, text);
+    lv_obj_center(lbl);
+    return scr;
+}
+#endif /* CONFIG_DRAFTLING_DISPLAY_EPD */
+
 extern "C" bool editor_ui_show_sleep_notice(void)
 {
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
-    const char *text = notification_sleep_text();
-    if (!text || !text[0]) return false;
+    /* The card first (read on every sleep, so changing the file needs no
+     * reflash), the compiled text otherwise. An empty [text] block means
+     * "no notice": the panel is then wiped blank. */
+    sleep_notice_t card = { NULL, 0 };
+    bool have_file = sleep_notice_from_file(&card);
+    const char *text = have_file ? card.text : notification_sleep_text();
+    if (!text || !text[0]) {
+        free(card.text);
+        return false;
+    }
+
+    /* Recursive lock: main.cpp's pre-sleep hook already holds it in the
+     * "Sleep now" path (which runs on the LVGL task), and this keeps the
+     * function safe from any other caller. */
+    if (!draftling_lvgl_port_lock(2000)) {
+        ESP_LOGW(TAG, "Sleep notice: LVGL lock not acquired");
+        free(card.text);
+        return false;
+    }
+
+    const sleep_font_t *font = sleep_notice_font(text, card.font_slot);
 
     /* Print the text in the escaped (ASCII) form the C source stores:
      * a notice typed in Cyrillic comes back from the serial log as a
@@ -5331,57 +5666,12 @@ extern "C" bool editor_ui_show_sleep_notice(void)
      * stack (inactivity timeout), not just on the LVGL task. */
     static char escaped[256];
     notification_escape_utf8(text, escaped, sizeof(escaped));
-    ESP_LOGI(TAG, "Sleep notice: \"%s\"", escaped);
+    ESP_LOGI(TAG, "Sleep notice (%s, size %d): \"%s\"",
+             have_file ? SLEEP_NOTICE_PATH : "built-in", font->slot, escaped);
 
-    /* Recursive lock: main.cpp's pre-sleep hook already holds it in the
-     * "Sleep now" path (which runs on the LVGL task), and this keeps the
-     * function safe from any other caller. */
-    if (!draftling_lvgl_port_lock(2000)) {
-        ESP_LOGW(TAG, "Sleep notice: LVGL lock not acquired");
-        return false;
-    }
-
-    static lv_obj_t *s_scr_sleep_notice = NULL;
-    if (!s_scr_sleep_notice) {
-        /* Largest font whose wrapped text still fits the panel: the
-         * candidate list runs from the biggest slot down. FONT_34 only
-         * exists on non-HIDPI builds (see the FONT_* block above). */
-        static const lv_font_t *const CANDIDATES[] = {
-#ifdef FONT_34
-            FONT_34,
-#endif
-            FONT_30, FONT_26, FONT_22, FONT_18, FONT_16, FONT_14, FONT_11,
-        };
-        const int margin = 12;
-        const int max_w  = SCR_W - 2 * margin;
-        const int max_h  = SCR_H - 2 * margin;
-        const lv_font_t *font = FONT_11;
-        for (size_t i = 0; i < sizeof(CANDIDATES) / sizeof(CANDIDATES[0]); i++) {
-            lv_point_t sz;
-            lv_text_get_size(&sz, text, CANDIDATES[i], 0, 0, max_w,
-                             LV_TEXT_FLAG_NONE);
-            if (sz.y <= max_h && sz.x <= max_w) {
-                font = CANDIDATES[i];
-                break;
-            }
-        }
-
-        s_scr_sleep_notice = lv_obj_create(NULL);
-        lv_obj_remove_flag(s_scr_sleep_notice, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_style_bg_color(s_scr_sleep_notice, theme_bg(), 0);
-        lv_obj_set_style_bg_opa(s_scr_sleep_notice, LV_OPA_COVER, 0);
-        lv_obj_set_style_pad_all(s_scr_sleep_notice, 0, 0);
-        lv_obj_set_style_border_width(s_scr_sleep_notice, 0, 0);
-
-        lv_obj_t *lbl = lv_label_create(s_scr_sleep_notice);
-        lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(lbl, max_w);
-        lv_obj_set_style_text_font(lbl, font, 0);
-        lv_obj_set_style_text_color(lbl, theme_fg(), 0);
-        lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
-        lv_label_set_text(lbl, text);
-        lv_obj_center(lbl);
-    }
+    lv_obj_t *old = s_scr_sleep_notice;
+    s_scr_sleep_notice = sleep_notice_screen(text, font->font);
+    free(card.text);   /* LVGL copied the text */
 
     /* Drop a one-shot e-paper typing clip left over from the last key
      * and promote the refresh to a full one, so the whole panel is
@@ -5389,6 +5679,7 @@ extern "C" bool editor_ui_show_sleep_notice(void)
     display_set_partial_clip(0, 0, 0, 0);
     display_request_full_refresh();
     lv_screen_load(s_scr_sleep_notice);
+    if (old) lv_obj_delete(old);   /* replaced, and no longer active */
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);
 

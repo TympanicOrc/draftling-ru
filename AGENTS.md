@@ -2193,6 +2193,20 @@ Style"). Type the notice in any language, save the file as UTF-8. The
 Cyrillic glyphs come from the Cyrillic font subset, compiled in with
 the Ukrainian or Russian layout. An empty string turns the notice off.
 
+At run time the editor prefers `/sdcard/sleep_notice.cfg` (UTF-8, at
+most 2 KB, read on every sleep, so it can be changed on the card
+without reflashing). The file has two blocks: `[font]` with
+`size = auto|<slot>` (the slot number of the compiled font, e.g. 22 for
+`lowres_22`; `auto` = the largest size that fits) and `[text]` with the
+notice itself, one file line per screen line. A file without block
+headers is read as plain text (the format before the blocks). UTF-8 BOM
+stripped, CRLF -> LF, a non-UTF-8 or oversized file is ignored, an
+empty file and a file with blocks but no `[text]` block are ignored
+too, an empty `[text]` block means "no notice".
+`editor_ui_show_sleep_notice()` in the editor reads it with
+`sd_card_read_file()` under the LVGL lock, snaps `size` to the nearest
+compiled slot in `SLEEP_FONTS[]` and falls back to the compiled text.
+
 `notification_escape_utf8()` escapes any non-ASCII character of a
 string as the UTF-8 hex escapes of its bytes, on the device itself.
 `editor_ui_show_sleep_notice()` runs it on the notice before drawing

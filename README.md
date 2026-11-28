@@ -363,11 +363,85 @@ edits are dropped), or **Cancel**.
 
 On e-paper boards the device leaves a short notice on the screen while
 it is off, because the panel keeps its last image without power. The
-text is compiled into the firmware, not a setting: edit the `SLEEP_TEXT`
-constant in
+text can be changed in two ways: after the firmware is built, put a
+`sleep_notice.cfg` file in the root folder of the microSD card (next to
+`wifi.cfg`) -- it is read every time the device goes to sleep, so no
+reflashing is needed; without that file the built-in text from
+`firmware/components/notification/notification_text.c` is used.
+
+About `sleep_notice.cfg`:
+
+- **Name and extension**: `sleep_notice.cfg`, extension `.cfg` (a `.txt`
+  file would be treated as a document and offered for moving into a
+  project).
+- **Folder**: the root of the card, i.e. `/sdcard/sleep_notice.cfg`.
+- **Blocks**: the file has two parameter blocks, `[font]` and `[text]`.
+  Their order does not matter; the whole file is plain UTF-8 and may be
+  in any language.
+- **`[font]`**: one `size = ...` line. `auto` (the default) uses the
+  largest size of the compiled fonts that fits the whole text on the
+  panel; a number picks a size from the list below. If the text does
+  not fit at that size, the largest size that does is used and a
+  warning is printed on the serial console.
+- **`[text]`**: the notice itself, everything after that header up to
+  the next block header. Each line of the file is one line on the
+  screen and empty lines stay empty, so use real line breaks (LF, or
+  CRLF -- the CR is dropped); a literal `\n` typed into the file is
+  shown as those two characters. Lines that do not fit are wrapped.
+- **Compatibility and limits**: a file without any block header is read
+  as plain text (the whole file is the notice), so an old plain file
+  keeps working. Up to 2 KB. An empty `[text]` block turns the notice
+  off and the panel is wiped blank; an empty file, a file with blocks
+  but without a `[text]` block and a missing, unreadable, non-UTF-8 or
+  oversized file are all treated as not there, and the built-in text is
+  shown instead.
+
+Example `sleep_notice.cfg`:
+
+```
+[font]
+size = 26
+
+[text]
+Draftling
+
+Sleeping.
+Your work is saved.
+
+Press a button to wake.
+```
+
+### Sleep notice font sizes
+
+`size =` takes the number of the font slot compiled into the firmware.
+Two families exist, picked per board at build time, and every script
+subset is generated for every slot of its family:
+
+| Font family | Boards | `size` values |
+|-------------|--------|---------------|
+| Greybeard (low-res) | standard-density panels | 11, 14, 16, 18, 22, 26, 30, 34 |
+| Hack (high-res) | high-density (HIDPI) panels | 9, 11, 14, 16, 18, 22, 26, 30 (drawn at 16, 19, 21, 25, 28, 34, 41, 47 px) |
+
+Which sizes each script can use:
+
+| Script / languages | Available sizes |
+|--------------------|-----------------|
+| Latin and Latin-1 (always compiled in) | every slot of the family |
+| Latin Extended-A (PL, CZ, SK, HU, RO, HR/SI, TR, Crimean Tatar) | every slot |
+| Cyrillic (Ukrainian, Russian) | every slot |
+| Hebrew | every slot |
+| Vietnamese letters | every slot |
+| Tamil | every slot |
+| Devanagari, Bengali, Telugu | every slot |
+| Korean, Japanese, Chinese | the CJK pixel font (native glyphs of 10, 12 and 16 px) is scaled to the line height of the chosen slot |
+
+The size applies to the whole notice: one text, one font, so pick a size
+that fits every language used in it.
+
+The built-in text (used when the file is absent) is changed before
+building: edit the `SLEEP_TEXT` constant in
 `firmware/components/notification/notification_text.c` (any language,
-saved as UTF-8) and rebuild the firmware before flashing it. An empty
-string turns the notice off and the panel is wiped blank instead.
+saved as UTF-8) and rebuild the firmware.
 
 
 ## Pairing a New Keyboard

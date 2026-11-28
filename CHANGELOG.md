@@ -16,6 +16,12 @@ in the git log.
   and is drawn in the largest font of the firmware that fits the
   screen; an empty string turns the notice off and brings the blank
   frame back.
+- **The sleep notice can be changed without reflashing**: put a
+  `sleep_notice.cfg` file in the root of the microSD card -- a `[font]`
+  block (`size = auto`, or a font size such as 22) and a `[text]` block
+  with the message, one line per line on the screen, in UTF-8, up to
+  2 KB. The file is read on every sleep; an empty `[text]` block turns
+  the notice off, and without a usable file the built-in text is shown.
 - **Russian keyboard layout**: the default firmware now includes the
   standard Russian YTsUKEN layout (RU), with the same Cyrillic letters
   as the Ukrainian one: the letter keys type the Russian letters
