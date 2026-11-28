@@ -186,6 +186,10 @@ components/
                      commit history on the SD card
   io_expander/       CH422G I2C IO-expander driver (Waveshare Touch-LCD-7)
   kb_layout/         Keyboard layout translation (US/UA/RU/DE/FR)
+  notification/      Text of the e-paper "sleep" notice (the message the
+                     panel keeps showing while the device is off); its
+                     SLEEP_TEXT constant in notification_text.c is the
+                     one place where non-ASCII text is allowed
   sd_card/           SD card (SDMMC or SPI) file operations
   standby/           Deep-sleep / standby timer manager
   touchscreen/       I2C touch driver (AXS5106L, GT911, FT6336U) + LVGL pointer indev

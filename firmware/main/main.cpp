@@ -232,15 +232,13 @@ static void pre_sleep_autosave(void)
      * writes the cursor/scroll sidecar so reopening resumes in place. */
     editor_doc_foreach(pre_sleep_save_doc_cb, NULL);
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
-    /* E-paper retains its image without power. Wipe the panel to a
-     * clean white frame so the user does not see the editor frozen on
-     * the display while the MCU is in deep sleep. We do this even when
-     * CONFIG_DRAFTLING_EPD_BLACK_BACKGROUND is enabled -- the panel is
-     * easier to read at a glance when blank, and a black frame held
-     * indefinitely is worse for the e-paper than a white one.
-     *
-     * Take the LVGL mutex first so this does not race with the LVGL
-     * task's flush_cb. */
+    /* E-paper retains its image without power, so whatever is on the
+     * glass at this point stays visible while the MCU is in deep
+     * sleep: the sleep notice from components/notification when one is
+     * configured, else a clean white frame (also when
+     * CONFIG_DRAFTLING_EPD_BLACK_BACKGROUND is enabled -- a blank panel
+     * is easier to read at a glance, and a black frame held
+     * indefinitely is worse for the e-paper than a white one). */
     /* Take the LVGL mutex so the wipe does not race with the LVGL
      * task's flush_cb -- the e-paper backends have no internal lock, so
      * a concurrent display_full_refresh() here and a flush_cb push from
@@ -255,8 +253,15 @@ static void pre_sleep_autosave(void)
      * flush path, which is slower than the unrotated one. Only wipe
      * without the lock if the LVGL task is genuinely wedged. */
     bool locked = draftling_lvgl_port_lock(5000);
-    display_clear(0xFF);
-    display_full_refresh();
+    /* Leave the configured sleep notice on the glass when there is one
+     * (components/notification, see editor_ui_show_sleep_notice()); the
+     * blank white frame below is the fallback for builds without a
+     * notice or when the lock could not be taken. */
+    bool drew_notice = locked && editor_ui_show_sleep_notice();
+    if (!drew_notice) {
+        display_clear(0xFF);
+        display_full_refresh();
+    }
     if (locked) {
         draftling_lvgl_port_unlock();
     } else {

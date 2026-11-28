@@ -30,9 +30,14 @@ they differ. Never commit under any other identity.
   glyphs, `ohm` for the ohm symbol, `deg` for the degree sign, `sec.` for
   the section sign, etc. The only exceptions are the auto-generated LVGL
   font sources under `components/fonts/` (e.g. `lowres_*.c`), whose
-  comments reference the Unicode glyphs they encode, and the vendored
+  comments reference the Unicode glyphs they encode, the vendored
   third-party sources under `components/harfbuzz/src/` and its
-  `COPYING`, which stay byte-identical to the upstream release.
+  `COPYING`, which stay byte-identical to the upstream release, and the
+  `SLEEP_TEXT` constant in
+  `components/notification/notification_text.c`, which holds the text
+  shown on the e-paper screen while the device is off: that one
+  constant may be written in any language (UTF-8), while the rest of
+  that file -- and every other `notification` source -- stays ASCII.
 - All board-specific configuration -- pin numbers, panel dimensions,
   wakeup GPIOs, brand strings, etc. -- belongs in `main/Kconfig.projbuild`
   and the per-board header files under `main/boards/`. C and C++ files
@@ -419,6 +424,11 @@ components/                 Reusable IDF components
                             Kconfig
   kermit/                   Kermit file server on the serial console
                             ("Sync via browser")
+  notification/             Text of the e-paper "sleep" notice (the
+                            message the panel keeps showing while the
+                            device is off); edit notification_text.c
+                            (its SLEEP_TEXT constant is the one place
+                            where non-ASCII text is allowed)
   power/                    TCA9554-latched battery rail + PWR-button driver
   sd_card/                  SD card (SDMMC 1-bit) file operations
   standby/                  Deep-sleep / standby inactivity timer
@@ -2171,6 +2181,39 @@ in the middle of an upload.
 
 Public API: `kermit_server_start()`, `kermit_server_stop()`,
 `kermit_server_is_running()`, `kermit_server_usb_connected()`.
+
+### components/notification/
+
+`notification_sleep_text()` returns the text the e-paper panel keeps
+showing while the device is off. The text lives in the `SLEEP_TEXT`
+constant of `notification_text.c` -- the file a user edits, and the one
+place in the repository where non-ASCII characters are allowed (the
+rest of that file and every other source stay ASCII; see "Code
+Style"). Type the notice in any language, save the file as UTF-8. The
+Cyrillic glyphs come from the Cyrillic font subset, compiled in with
+the Ukrainian or Russian layout. An empty string turns the notice off.
+
+`notification_escape_utf8()` escapes any non-ASCII character of a
+string as the UTF-8 hex escapes of its bytes, on the device itself.
+`editor_ui_show_sleep_notice()` runs it on the notice before drawing
+it and logs the result (`ESP_LOGI(TAG, "Sleep notice: ...")`), so a
+notice typed in Cyrillic comes back from the serial log as a
+ready-to-paste ASCII literal -- no tool on the computer is involved.
+
+A board's sleep sequence is `main.cpp`'s pre-sleep hook
+(`pre_sleep_autosave()`, called by every board's `pre_sleep_*` hook):
+it autosaves the open documents and then, for e-paper boards
+(`CONFIG_DRAFTLING_DISPLAY_EPD`), draws the notice through
+`editor_ui_show_sleep_notice()` and refreshes the whole panel once
+(`display_request_full_refresh()` + `lv_refr_now()`), holding the
+recursive LVGL mutex. The editor picks the largest font of the
+firmware whose wrapped text fits the panel (`lv_text_get_size()` over
+`FONT_34` .. `FONT_11`). Without a notice (or without the lock) the
+panel is wiped blank as before. The notice is drawn before the board
+puts the panel to sleep, so the image is on the glass when the power
+is cut.
+
+Public API: `notification_sleep_text()`, `notification_escape_utf8()`.
 
 ### components/sd_card/
 

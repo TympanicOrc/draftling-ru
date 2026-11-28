@@ -27,6 +27,7 @@
 #include "md_parser.h"
 #include "editor_format.h"
 #include "projects.h"
+#include "notification.h"
 #include "ble_keyboard.h"
 #if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
 #include "usb_kbd.h"
@@ -5306,6 +5307,96 @@ extern "C" void editor_ui_show_fatal(const char *msg)
     lv_obj_align(lbl, LV_ALIGN_CENTER, 0, 0);
 
     lv_scr_load(scr);
+}
+
+/* ---- Sleep notice (e-paper) ----
+ *
+ * E-paper keeps its last image without power, so the device can leave a
+ * message on the glass while it is off. The text comes from
+ * components/notification (edit notification_text.c); this function
+ * renders it in the largest font of the firmware that fits the panel and
+ * refreshes the whole screen once, so the message is clean and complete
+ * before the board puts the panel to sleep. */
+extern "C" bool editor_ui_show_sleep_notice(void)
+{
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+    const char *text = notification_sleep_text();
+    if (!text || !text[0]) return false;
+
+    /* Print the text in the escaped (ASCII) form the C source stores:
+     * a notice typed in Cyrillic comes back from the serial log as a
+     * ready-to-paste literal. notification_escape_utf8() runs on the
+     * device, so no tool on the computer is needed. The buffer is
+     * static because this path can run on the esp_timer task's small
+     * stack (inactivity timeout), not just on the LVGL task. */
+    static char escaped[256];
+    notification_escape_utf8(text, escaped, sizeof(escaped));
+    ESP_LOGI(TAG, "Sleep notice: \"%s\"", escaped);
+
+    /* Recursive lock: main.cpp's pre-sleep hook already holds it in the
+     * "Sleep now" path (which runs on the LVGL task), and this keeps the
+     * function safe from any other caller. */
+    if (!draftling_lvgl_port_lock(2000)) {
+        ESP_LOGW(TAG, "Sleep notice: LVGL lock not acquired");
+        return false;
+    }
+
+    static lv_obj_t *s_scr_sleep_notice = NULL;
+    if (!s_scr_sleep_notice) {
+        /* Largest font whose wrapped text still fits the panel: the
+         * candidate list runs from the biggest slot down. FONT_34 only
+         * exists on non-HIDPI builds (see the FONT_* block above). */
+        static const lv_font_t *const CANDIDATES[] = {
+#ifdef FONT_34
+            FONT_34,
+#endif
+            FONT_30, FONT_26, FONT_22, FONT_18, FONT_16, FONT_14, FONT_11,
+        };
+        const int margin = 12;
+        const int max_w  = SCR_W - 2 * margin;
+        const int max_h  = SCR_H - 2 * margin;
+        const lv_font_t *font = FONT_11;
+        for (size_t i = 0; i < sizeof(CANDIDATES) / sizeof(CANDIDATES[0]); i++) {
+            lv_point_t sz;
+            lv_text_get_size(&sz, text, CANDIDATES[i], 0, 0, max_w,
+                             LV_TEXT_FLAG_NONE);
+            if (sz.y <= max_h && sz.x <= max_w) {
+                font = CANDIDATES[i];
+                break;
+            }
+        }
+
+        s_scr_sleep_notice = lv_obj_create(NULL);
+        lv_obj_remove_flag(s_scr_sleep_notice, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_style_bg_color(s_scr_sleep_notice, theme_bg(), 0);
+        lv_obj_set_style_bg_opa(s_scr_sleep_notice, LV_OPA_COVER, 0);
+        lv_obj_set_style_pad_all(s_scr_sleep_notice, 0, 0);
+        lv_obj_set_style_border_width(s_scr_sleep_notice, 0, 0);
+
+        lv_obj_t *lbl = lv_label_create(s_scr_sleep_notice);
+        lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(lbl, max_w);
+        lv_obj_set_style_text_font(lbl, font, 0);
+        lv_obj_set_style_text_color(lbl, theme_fg(), 0);
+        lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_text(lbl, text);
+        lv_obj_center(lbl);
+    }
+
+    /* Drop a one-shot e-paper typing clip left over from the last key
+     * and promote the refresh to a full one, so the whole panel is
+     * rewritten (no ghosting from the editor screen underneath). */
+    display_set_partial_clip(0, 0, 0, 0);
+    display_request_full_refresh();
+    lv_screen_load(s_scr_sleep_notice);
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(NULL);
+
+    draftling_lvgl_port_unlock();
+    return true;
+#else
+    return false;
+#endif
 }
 
 extern "C" void editor_ui_set_board_name(const char *name)

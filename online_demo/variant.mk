@@ -64,6 +64,7 @@ include $(VDIR)/config.mk
 FW_SRCS := \
 	$(wildcard $(COMPONENTS)/editor/*.cpp) \
 	$(wildcard $(COMPONENTS)/editor/*.c) \
+	$(COMPONENTS)/notification/notification_text.c \
 	$(COMPONENTS)/kb_layout/kb_layout.cpp \
 	$(COMPONENTS)/sd_card/sd_card.cpp \
 	$(COMPONENTS)/display/display_margins.cpp \
@@ -148,7 +149,7 @@ INCLUDES := \
 	-I$(LVGL_DIR) -I$(LVGL_DIR)/src \
 	-I$(FIRMWARE)/main \
 	$(foreach c,editor display sd_card ble_keyboard kb_layout wifi_manager \
-		git_sync standby battery fonts usb_msc kermit ime,-I$(COMPONENTS)/$(c)/include) \
+		git_sync standby battery fonts usb_msc kermit ime notification,-I$(COMPONENTS)/$(c)/include) \
 	-I$(COMPONENTS)/editor/private_include -I$(F) -I$(COMPONENTS)/harfbuzz/src
 
 DEFINES := -DLV_CONF_INCLUDE_SIMPLE -D_GNU_SOURCE \

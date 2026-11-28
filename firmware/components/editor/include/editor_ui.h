@@ -25,6 +25,15 @@ void editor_ui_request_sleep(void);
  * must remain on screen until the user resets the device. */
 void editor_ui_show_fatal(const char *msg);
 
+/* Draw the e-paper "sleep" notice (text from components/notification)
+ * and push it to the panel as one clean full refresh, so the message
+ * stays on the glass while the device is off. Called from main.cpp's
+ * pre-sleep hook with the LVGL lock held, before the board puts the
+ * panel to sleep. Returns false when there is no notice text or the
+ * build has no e-paper panel; the caller then wipes the panel blank as
+ * before. */
+bool editor_ui_show_sleep_notice(void);
+
 /* Replace the text on the boot "BLE prompt" screen. Used by main.cpp
  * to delay the "Searching for BLE keyboard..." prompt until after
  * the USB host probe window, so a wired keyboard never sees that

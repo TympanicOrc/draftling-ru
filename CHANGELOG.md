@@ -8,6 +8,14 @@ in the git log.
 
 ### Added
 
+- **A message on the screen while the device is off**: on the e-paper
+  boards the F1 -> "Sleep now" command (and every other way into deep
+  sleep) now leaves a short notice on the display instead of a blank
+  white frame, because e-paper keeps its last image without power. The
+  text is set in `firmware/components/notification/notification_text.c`
+  and is drawn in the largest font of the firmware that fits the
+  screen; an empty string turns the notice off and brings the blank
+  frame back.
 - **Russian keyboard layout**: the default firmware now includes the
   standard Russian YTsUKEN layout (RU), with the same Cyrillic letters
   as the Ukrainian one: the letter keys type the Russian letters
