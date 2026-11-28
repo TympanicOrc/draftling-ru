@@ -18,7 +18,8 @@
  *
  *   lowres_cyrillic_NN -- Cyrillic block (0x0400-0x04FF) + the
  *                            Hryvnia sign (0x20B4), gated on
- *                            CONFIG_KB_LAYOUT_ENABLE_UA.
+ *                            CONFIG_DRAFTLING_HAS_CYRILLIC (the
+ *                            Ukrainian or the Russian layout).
  *   lowres_hebrew_NN   -- Hebrew block (0x0590-0x05FF), gated on
  *                            CONFIG_KB_LAYOUT_ENABLE_HE.
  *
@@ -94,7 +95,9 @@ extern lv_font_t lowres_30_tall;
 extern lv_font_t lowres_34_tall;
 #endif
 
-#ifdef CONFIG_KB_LAYOUT_ENABLE_UA
+/* Cyrillic subset: enabled by the Ukrainian or the Russian layout
+ * (DRAFTLING_HAS_CYRILLIC). */
+#ifdef CONFIG_DRAFTLING_HAS_CYRILLIC
 extern const lv_font_t lowres_cyrillic_11;
 extern const lv_font_t lowres_cyrillic_14;
 extern const lv_font_t lowres_cyrillic_16;

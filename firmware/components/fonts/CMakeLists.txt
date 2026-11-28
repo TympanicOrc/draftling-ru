@@ -10,7 +10,9 @@ set(srcs
     "lowres_34.c"
 )
 
-if(CONFIG_KB_LAYOUT_ENABLE_UA)
+# Cyrillic subset (Ukrainian and Russian letters): one derived Kconfig
+# symbol covers both layouts (DRAFTLING_HAS_CYRILLIC).
+if(CONFIG_DRAFTLING_HAS_CYRILLIC)
     list(APPEND srcs
         "lowres_cyrillic_11.c"
         "lowres_cyrillic_14.c"
@@ -119,9 +121,10 @@ endif()
 if(CONFIG_DRAFTLING_DISPLAY_HIDPI)
     # High-density boards render 1:1 with the larger Hack font family
     # instead of upscaling Greybeard. The base Hack fonts cover Latin;
-    # Cyrillic and Hebrew subsets are gated on the same layout options
-    # as the Greybeard subsets. The Hebrew subset is rendered from the
-    # Greybeard TTFs because Hack has no Hebrew coverage.
+    # the Cyrillic (derived DRAFTLING_HAS_CYRILLIC) and the Hebrew
+    # subset are gated on the same layout options as the Greybeard
+    # subsets. The Hebrew subset is rendered from the Greybeard TTFs
+    # because Hack has no Hebrew coverage.
     list(APPEND srcs
         "hires.c"
         "hires_9.c"
@@ -133,7 +136,7 @@ if(CONFIG_DRAFTLING_DISPLAY_HIDPI)
         "hires_26.c"
         "hires_30.c"
     )
-    if(CONFIG_KB_LAYOUT_ENABLE_UA)
+    if(CONFIG_DRAFTLING_HAS_CYRILLIC)
         list(APPEND srcs
             "hires_cyrillic_9.c"
             "hires_cyrillic_11.c"

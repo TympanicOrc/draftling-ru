@@ -84,7 +84,7 @@ else
 SET   := lowres
 SLOTS := 11 14 16 18 22 26 30 34
 endif
-SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
+SUBSETS := $(if $(CONFIG_DRAFTLING_HAS_CYRILLIC),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \
 	$(if $(LATINX),latinx) \
 	$(if $(CONFIG_DRAFTLING_HAS_LATIN_EXT_A),latina)

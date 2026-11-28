@@ -22,7 +22,7 @@
  *        --> CJK runtime font (cjk_font.c)                  [Korean / Japanese / Chinese]
  *        --> Tamil runtime font (tamil_font.c)              [Tamil]
  *        --> Indic runtime font (indic_font.c)              [Devanagari / Bengali / Telugu]
- *        --> hires_cyrillic_NN                                [Ukrainian]
+ *        --> hires_cyrillic_NN                          [Ukrainian / Russian]
  *
  * Subsets that are not compiled in are skipped; the Cyrillic subset is
  * generated without a fallback, so it always ends the chain. The
@@ -140,7 +140,7 @@ ROUTER(hires_22_la_next, 41, 8);
 ROUTER(hires_26_la_next, 50, 10);
 ROUTER(hires_30_la_next, 58, 12);
 
-#ifdef CONFIG_KB_LAYOUT_ENABLE_UA
+#ifdef CONFIG_DRAFTLING_HAS_CYRILLIC
 extern const lv_font_t hires_cyrillic_9;
 extern const lv_font_t hires_cyrillic_11;
 extern const lv_font_t hires_cyrillic_14;
@@ -230,7 +230,7 @@ typedef struct {
 #else
 #define LX(n) NULL
 #endif
-#ifdef CONFIG_KB_LAYOUT_ENABLE_UA
+#ifdef CONFIG_DRAFTLING_HAS_CYRILLIC
 #define CY(n) &hires_cyrillic_##n
 #else
 #define CY(n) NULL

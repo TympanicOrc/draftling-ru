@@ -8,11 +8,27 @@ in the git log.
 
 ### Added
 
+- **Russian keyboard layout**: the default firmware now includes the
+  standard Russian YTsUKEN layout (RU), with the same Cyrillic letters
+  as the Ukrainian one: the letter keys type the Russian letters
+  printed on a Russian keyboard, Shift gives the capitals, Shift + `3`
+  is the numero sign, and AltGr + `\` types `|` for Markdown tables.
+  Turn it on in F1 -> Settings -> Keyboard -> Active layouts.
 - **Linux: copy and paste with other programs**: in Draftling for
   Linux, Ctrl+C and Ctrl+X in the editor now also put the selected
   text on the desktop clipboard, and Ctrl+V pastes text copied in any
   other program, on Wayland and X11 desktops alike, including in the
   Flatpak. Windows line ends in pasted text become plain line ends.
+
+### Fixed
+
+- **Firmware for boards without a backlight builds again**: the
+  desktop-clipboard helpers of the editor had been placed inside the
+  part of the code that only boards with a dimmable backlight compile,
+  so every board without one (most e-paper boards, such as the Seeed
+  reTerminal E1001, and the MicroJournal Rev 5) stopped with
+  "host_clipboard_export was not declared in this scope". The helpers
+  now live outside that block.
 
 ## [1.0.33] - 2026-11-24
 
