@@ -361,6 +361,14 @@ sleep you trigger yourself asks what to do when the open document has
 unsaved changes -- **Save and sleep**, **Sleep without saving** (the
 edits are dropped), or **Cancel**.
 
+On e-paper boards the device leaves a short notice on the screen while
+it is off, because the panel keeps its last image without power. The
+text is compiled into the firmware, not a setting: edit the `SLEEP_TEXT`
+constant in
+`firmware/components/notification/notification_text.c` (any language,
+saved as UTF-8) and rebuild the firmware before flashing it. An empty
+string turns the notice off and the panel is wiped blank instead.
+
 
 ## Pairing a New Keyboard
 
